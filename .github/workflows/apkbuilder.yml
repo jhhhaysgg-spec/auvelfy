@@ -1,0 +1,38 @@
+name: apkbuilder
+on:
+  push:
+    paths: ['project.zip', 'task.txt']
+  workflow_dispatch:
+permissions:
+  contents: write
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with: { distribution: temurin, java-version: 21 }
+      - uses: gradle/actions/setup-gradle@v4
+        with: { gradle-version: '8.10.2', cache-read-only: false }
+      - name: Ekstrak
+        run: unzip -q project.zip -d src
+      - name: Build
+        run: |
+          TASK=$(head -n1 task.txt 2>/dev/null || true)
+          F=$(find src -name 'settings.gradle*' | awk '{print length, $0}' | sort -n | head -n1 | cut -d' ' -f2-)
+          test -n "$F" || { echo "settings.gradle tidak ditemukan"; exit 1; }
+          cd "$(dirname "$F")"
+          G=gradle
+          [ -f gradlew ] && [ -f gradle/wrapper/gradle-wrapper.jar ] && G="bash ./gradlew"
+          $G ${TASK:-assembleRelease} --build-cache --parallel --stacktrace
+      - name: Kumpulkan APK
+        run: mkdir out && find src -path '*/outputs/apk/*' -name '*.apk' -exec cp {} out/ \;
+      - name: Cek APK rilis
+        run: |
+          if ls out/*debug* 2>/dev/null; then echo "Hasil debug ditolak"; exit 1; fi
+          for f in out/*.apk; do $(ls -d $ANDROID_HOME/build-tools/* | sort -V | tail -1)/apksigner verify "$f" || { echo "APK belum ditandatangani: atur signingConfig release"; exit 1; }; done
+      - uses: actions/upload-artifact@v4
+        with: { name: apk, path: out/*.apk, if-no-files-found: error }
+      - name: Rilis
+        env: { GH_TOKEN: '${{ github.token }}' }
+        run: gh release create "build-$GITHUB_RUN_ID" out/*.apk --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --title "Build $GITHUB_RUN_NUMBER" --notes "APK Builder"
