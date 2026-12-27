@@ -1,2 +1,2 @@
-:app:assembleGmsRelease
-1798363479169
+assembleRelease
+1798364295566
